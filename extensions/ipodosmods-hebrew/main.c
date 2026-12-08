@@ -13,6 +13,7 @@ enum { FIELD_BYTES = 768, FIELD_COUNT = 3, MARGIN = 12 };
 static rv_extension_handle extension;
 static struct {
     char fields[FIELD_COUNT][FIELD_BYTES];
+    unsigned rtl_fields;
     int offset;
     int overflow;
     int available;
@@ -50,13 +51,17 @@ static void snapshot(const void *item)
 
 static void reorder_snapshot(void)
 {
+    metadata.rtl_fields = 0;
     if (!metadata.available)
         return;
 
     for (unsigned i = 0; i < FIELD_COUNT; ++i) {
         char visual[FIELD_BYTES];
-        if (hebrew_visual_order(metadata.fields[i], visual, sizeof(visual)) == visual)
+        if (hebrew_visual_order(metadata.fields[i], visual, sizeof(visual)) == visual) {
+            if (metadata_starts_rtl(metadata.fields[i], FIELD_BYTES))
+                metadata.rtl_fields |= 1u << i;
             rv_copy_utf8(metadata.fields[i], sizeof(metadata.fields[i]), visual);
+        }
     }
 }
 
@@ -95,7 +100,8 @@ static void draw(const struct rv_context *ctx, int width, int height)
         rv_gfx_text(MARGIN, y, RV_FONT_TEXT, dim, labels[i]);
         const char *value = metadata.fields[i][0] ? metadata.fields[i] : "—";
         int extra = metadata_draw_line(
-            value, MARGIN, y + 18, width - 2 * MARGIN, metadata.offset, text);
+            value, (metadata.rtl_fields >> i) & 1u,
+            MARGIN, y + 18, width - 2 * MARGIN, metadata.offset, text);
         if (extra > overflow)
             overflow = extra;
     }
@@ -120,13 +126,188 @@ static int input(const struct rv_context *ctx, const struct rv_input *event)
     return 1;
 }
 
+/* TextView_DrawString reads this alignment byte before laying out the line. */
+enum { TEXT_HORIZONTAL_ALIGNMENT = 0xe9, TEXT_ALIGN_RIGHT = 2 };
+
+/* The firmware lays out these strings after RVX has reordered them. Reuse
+ * the native renderer for the shortened string, including its view styling. */
+static const char *fit_right(void *graphics, char *display, int width)
+{
+    if (GraphicsContext_MeasureUtf8(graphics, display) <= width)
+        return display;
+    if (GraphicsContext_MeasureUtf8(graphics, "…") > width)
+        return "";
+
+    size_t remaining = strlen(display);
+    char *start = display;
+    do {
+        char *suffix = (char *)metadata_skip_cluster(start, remaining);
+        remaining -= suffix - start;
+        start = suffix;
+        memcpy(start - 3, "…", 3);
+    } while (remaining && GraphicsContext_MeasureUtf8(graphics, start - 3) > width);
+    return start - 3;
+}
+
+static uint32_t drawing_marquee_view;
+static const char *scroll_right(uint32_t view, const char *logical, void *graphics,
+                                char *display, int width, int overflow);
+
+static int should_scroll(const uint8_t *view)
+{
+    enum {
+        VIEW_HIGHLIGHTED = 8,
+        NOW_PLAYING_ARTIST = 0x0dad08cb,
+        NOW_PLAYING_ALBUM = 0x0dad08cc,
+    };
+    uint32_t id = *(const uint32_t *)(view + View_id);
+    uint32_t flags = *(const uint32_t *)(view + View_flags);
+    return (flags & VIEW_HIGHLIGHTED) || id == NOW_PLAYING_ARTIST || id == NOW_PLAYING_ALBUM ||
+           id == RES_CoverFlow_AlbumTitle_Text || id == RES_CoverFlow_AlbumArtist_Text ||
+           id == RES_CoverFlow_Backside_AlbumTitle_Text || id == RES_CoverFlow_Backside_AlbumArtist_Text;
+}
+
 static uint32_t draw_hebrew_text(uint32_t view, uint32_t text, uint32_t style,
                                  const void *next)
 {
-    char visual[FIELD_BYTES];
-    const char *display = hebrew_visual_order((const char *)(uintptr_t)text,
-                                              visual, sizeof(visual));
-    return rv_hook_next(next, view, (uintptr_t)display, style, 0, 0, 0);
+    if (view == drawing_marquee_view)
+        return rv_hook_next(next, view, text, style, 0, 0, 0);
+    char visual[FIELD_BYTES + 3];
+    const char *logical = (const char *)(uintptr_t)text;
+    const char *display = hebrew_visual_order(logical, visual + 3, FIELD_BYTES);
+    if (display == logical || !metadata_starts_rtl(logical, FIELD_BYTES))
+        return rv_hook_next(next, view, (uintptr_t)display, style, 0, 0, 0);
+
+    uint8_t *native = (uint8_t *)(uintptr_t)view;
+    void *graphics = native + TextView_context;
+    int32_t rect[4];
+    View_GetLocalContentRect(native, rect);
+    int width = rect[3] - rect[1];
+    View_BindGraphicsContext(native, graphics);
+    int overflow = GraphicsContext_MeasureUtf8(graphics, display) - width;
+    if (width <= 0 || overflow <= 0)
+        return rv_hook_next(next, view, (uintptr_t)display, style, 0, 0, 0);
+
+    display = should_scroll(native)
+        ? scroll_right(view, logical, graphics, visual + 3, width, overflow)
+        : fit_right(graphics, visual + 3, width);
+    uint8_t alignment = native[TEXT_HORIZONTAL_ALIGNMENT];
+    native[TEXT_HORIZONTAL_ALIGNMENT] = TEXT_ALIGN_RIGHT;
+    uint32_t result = rv_hook_next(next, view, (uintptr_t)display, style, 0, 0, 0);
+    native[TEXT_HORIZONTAL_ALIGNMENT] = alignment;
+    return result;
+}
+
+enum {
+    MARQUEE_INTERVAL_MS = 80,
+    MARQUEE_PAUSE_US = 1250000,
+    MARQUEE_PIXEL_US = 40000,
+    MARQUEE_RECENT_US = 500000,
+};
+
+/* View addresses are keys only. A timer always redraws the current UI and
+ * never dereferences a view that might have been destroyed or recycled. */
+static struct marquee_state {
+    uint32_t view, text_hash, started, seen;
+    int overflow;
+} marquees[4];
+static struct rv_timer *marquee_timer;
+
+static void redraw_marquees(void *unused)
+{
+    (void)unused;
+    uint32_t now = Clock_GetMicroseconds();
+    int active = 0;
+    for (unsigned i = 0; i < RV_COUNT(marquees); ++i) {
+        struct marquee_state *state = &marquees[i];
+        if (state->view && state->overflow > 0 && now - state->seen < MARQUEE_RECENT_US)
+            active = 1;
+    }
+    if (active)
+        rv_ui_redraw(extension);
+    else
+        rv_timer_cancel(extension, &marquee_timer);
+}
+
+static int marquee_offset(uint32_t view, const char *logical, int overflow)
+{
+    uint32_t now = Clock_GetMicroseconds();
+    uint32_t hash = 2166136261u;
+    while (*logical)
+        hash = (hash ^ (uint8_t)*logical++) * 16777619u;
+    struct marquee_state *oldest = &marquees[0];
+    struct marquee_state *state = NULL;
+    for (unsigned i = 0; i < RV_COUNT(marquees); ++i) {
+        struct marquee_state *candidate = &marquees[i];
+        if (candidate->view == view) {
+            state = candidate;
+            break;
+        }
+        if (!candidate->view || now - candidate->seen > now - oldest->seen)
+            oldest = candidate;
+    }
+    if (!state)
+        state = oldest;
+    if (state->view != view || state->text_hash != hash || now - state->seen >= MARQUEE_RECENT_US)
+        *state = (struct marquee_state){view, hash, now, now, overflow};
+
+    uint32_t elapsed = now - state->started;
+    uint32_t pixels = elapsed > MARQUEE_PAUSE_US ? (elapsed - MARQUEE_PAUSE_US) / MARQUEE_PIXEL_US : 0;
+    state->seen = now;
+    state->overflow = pixels < (uint32_t)overflow ? overflow : 0;
+    if (state->overflow && !marquee_timer)
+        marquee_timer = rv_timer_start(extension, MARQUEE_INTERVAL_MS, 1, redraw_marquees, NULL);
+    return pixels < (uint32_t)overflow ? (int)pixels : overflow;
+}
+
+static const char *scroll_right(uint32_t view, const char *logical, void *graphics,
+                                char *display, int width, int overflow)
+{
+    int pixels = marquee_offset(view, logical, overflow);
+    int at_end = pixels == overflow;
+    size_t length = strlen(display);
+    while (length && pixels > 0) {
+        size_t previous = metadata_last_cluster(display, length);
+        int advance = GraphicsContext_MeasureUtf8(graphics, display + previous);
+        if (!at_end && pixels < advance)
+            break;
+        if (!at_end)
+            pixels -= advance;
+        length = previous;
+        display[length] = '\0';
+        if (at_end && GraphicsContext_MeasureUtf8(graphics, display) <= width)
+            break;
+    }
+    return fit_right(graphics, display, width);
+}
+
+static uint32_t draw_marquee(uint32_t view, uint32_t text, uint32_t style, const void *next)
+{
+    const char *logical = (const char *)(uintptr_t)text;
+    char visual[FIELD_BYTES + 3];
+    if (!logical || !metadata_starts_rtl(logical, FIELD_BYTES) ||
+        hebrew_visual_order(logical, visual + 3, FIELD_BYTES) == logical)
+        return rv_hook_next(next, view, text, style, 0, 0, 0);
+
+    uint8_t *native = (uint8_t *)(uintptr_t)view;
+    void *graphics = native + TextView_context;
+    int32_t rect[4];
+    View_GetLocalContentRect(native, rect);
+    int width = rect[3] - rect[1];
+    View_BindGraphicsContext(native, graphics);
+    int overflow = GraphicsContext_MeasureUtf8(graphics, visual + 3) - width;
+    if (width <= 0 || overflow <= 0)
+        return rv_hook_next(next, view, text, style, 0, 0, 0);
+
+    const char *visible = scroll_right(view, logical, graphics, visual + 3, width, overflow);
+    uint8_t alignment = native[TEXT_HORIZONTAL_ALIGNMENT];
+    uint32_t saved_view = drawing_marquee_view;
+    drawing_marquee_view = view;
+    native[TEXT_HORIZONTAL_ALIGNMENT] = TEXT_ALIGN_RIGHT;
+    TextView_DrawString(native, visible, (void *)(uintptr_t)style);
+    native[TEXT_HORIZONTAL_ALIGNMENT] = alignment;
+    drawing_marquee_view = saved_view;
+    return 0;
 }
 
 static uint32_t set_marquee_text(uint32_t string, uint32_t text, const void *next)
@@ -159,6 +340,7 @@ static const struct rv_hook hooks[] = {
     RV_HOOK_FILTER(RV_SITE_TextView_DrawString_entry, draw_hebrew_text),
     RV_HOOK_FILTER(RV_RAW_SITE(0), set_marquee_text),
     RV_HOOK_FILTER(RV_RAW_SITE(1), preload_hebrew),
+    RV_HOOK_FILTER(RV_RAW_SITE(2), draw_marquee),
 };
 
 static const struct rv_screen screens[] = {

@@ -5,7 +5,8 @@
 
 #include "rv_api.h"
 
-/* Draws one visual-order line and returns the width beyond its viewport. */
-int metadata_draw_line(const char *text, int x, int y, int width, int offset, rv_color color);
+/* The offset counts pixels from the reading start and applies only to overflow. */
+int metadata_draw_line(const char *visual, int rtl, int x, int y, int width, int offset,
+                       rv_color color);
 
 #endif

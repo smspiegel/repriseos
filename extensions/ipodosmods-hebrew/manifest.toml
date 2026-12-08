@@ -1,7 +1,7 @@
 id = "ipodosmods-hebrew"
 name = "Hebrew Metadata"
 description = "Displays Hebrew and mixed-direction music metadata."
-version = "0.2.0"
+version = "0.3.0"
 author = "iPodOSMods"
 license = "GPL-3.0-only"
 api = "2.4"
@@ -26,3 +26,11 @@ address = 0x081af3c0
 kind = "call"
 expected = 0xeb0000f4
 argc = 2
+
+# Selected list rows and Now Playing use this marquee draw slot.
+[[site]]
+name = "marquee_draw"
+address = 0x0899361c
+kind = "vtable"
+expected = 0x081a8dc8
+argc = 3

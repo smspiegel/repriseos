@@ -4,16 +4,24 @@ This RVX extension targets RepriseOS v0.5.1, RVX API 2.4, and the Apple 2.0.5
 runtime used by RepriseOS. A Classic can retain its original Apple 2.0.4 system.
 
 Choose **Hebrew Metadata** in the song or Now Playing context menu. The extension
-copies the title, artist and album into its own display, uses a bundled Hebrew
-glyph atlas, and draws the resulting text against the left margin. The click
-wheel pans long values. English, Japanese, Latin text in mixed titles, and
-punctuation use the stock glyph renderer inside the extension's screen.
+copies the title, artist and album into its own display and uses a bundled
+Hebrew glyph atlas. The click wheel pans long values. English, Japanese, Latin
+text in mixed titles, and punctuation use the stock glyph renderer inside the
+extension's screen.
 
 With Hebrew-capable firmware fonts, the extension also applies bidirectional
 ordering to the stock Songs, Now Playing, and Cover Flow views. It formats
 temporary display strings, including the copy used to lay out a marquee, and
 adds the Hebrew alphabet to the music glyph preload. The media library and its
 sort keys stay in logical order. Language filtering is outside this extension.
+
+Each title, artist, and album field keeps its normal alignment when it fits.
+For an overflowing line whose first strong character is right-to-left, the
+visible text starts at the right edge and the ellipsis goes on the left.
+Selected rows and active Now Playing and Cover Flow labels reveal more text to
+the left, so the letters move right. The same reading order applies when the
+wheel pans the metadata screen. Leading digits and punctuation do not decide
+the direction.
 
 ## Build
 

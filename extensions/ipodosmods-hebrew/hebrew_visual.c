@@ -141,3 +141,51 @@ const char *hebrew_visual_order(const char *text, char *output, size_t capacity)
     *position = 0;
     return success ? output : text;
 }
+
+int metadata_starts_rtl(const char *text, size_t capacity)
+{
+    size_t length = 0;
+    while (length < capacity && text[length])
+        ++length;
+    SBCodepointSequence sequence = {SBStringEncodingUTF8, text, length};
+    unsigned isolates = 0;
+    for (SBUInteger index = 0; index < length;) {
+        SBCodepoint cp = SBCodepointSequenceGetCodepointAt(&sequence, &index);
+        SBBidiType type = SBCodepointGetBidiType(cp);
+        if (type == SBBidiTypeB)
+            break;
+        if (type == SBBidiTypeLRI || type == SBBidiTypeRLI || type == SBBidiTypeFSI)
+            ++isolates;
+        else if (type == SBBidiTypePDI && isolates)
+            --isolates;
+        else if (!isolates && (type == SBBidiTypeL || type == SBBidiTypeR || type == SBBidiTypeAL))
+            return type != SBBidiTypeL;
+    }
+    return 0;
+}
+
+const char *metadata_skip_cluster(const char *text, size_t length)
+{
+    SBCodepointSequence sequence = {SBStringEncodingUTF8, text, length};
+    SBUInteger end = 0;
+    SBCodepointSequenceGetCodepointAt(&sequence, &end);
+    for (SBUInteger next = end; next < length;) {
+        SBCodepoint cp = SBCodepointSequenceGetCodepointAt(&sequence, &next);
+        if (!SBGeneralCategoryIsMark(SBCodepointGetGeneralCategory(cp)))
+            break;
+        end = next;
+    }
+    return text + end;
+}
+
+size_t metadata_last_cluster(const char *text, size_t length)
+{
+    SBCodepointSequence sequence = {SBStringEncodingUTF8, text, length};
+    SBUInteger start = length;
+    while (start) {
+        SBCodepoint cp = SBCodepointSequenceGetCodepointBefore(&sequence, &start);
+        if (!SBGeneralCategoryIsMark(SBCodepointGetGeneralCategory(cp)))
+            break;
+    }
+    return start;
+}

@@ -91,8 +91,11 @@ static int line(const SBCodepointSequence *sequence, int x, int y,
     return pen - x;
 }
 
-int metadata_draw_line(const char *text, int x, int y, int width, int offset, rv_color color)
+int metadata_draw_line(const char *text, int rtl, int x, int y, int width, int offset,
+                       rv_color color)
 {
+    if (width <= 0)
+        return 0;
     SBUInteger length = 0;
     while (text[length])
         ++length;
@@ -102,6 +105,22 @@ int metadata_draw_line(const char *text, int x, int y, int width, int offset, rv
         overflow = 0;
     if (offset > overflow)
         offset = overflow;
-    line(&sequence, x - offset, y, x, x + width, color, 1);
+
+    int left = x, right = x + width;
+    int origin = rtl ? x - overflow + offset : x - offset;
+    if (offset < overflow) {
+        const char *ellipsis = "…";
+        int marker = rv_gfx_measure(RV_FONT_TEXT, ellipsis);
+        if (marker > 0 && marker <= width) {
+            int marker_x = rtl ? left : right - marker;
+            int height = rv_gfx_line_height(RV_FONT_TEXT);
+            rv_gfx_text(marker_x, y + (20 - height) / 2, RV_FONT_TEXT, color, ellipsis);
+            if (rtl)
+                left += marker;
+            else
+                right -= marker;
+        }
+    }
+    line(&sequence, origin, y, left, right, color, 1);
     return overflow;
 }
