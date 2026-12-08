@@ -1,0 +1,7 @@
+author_handle = "smspiegel"
+min_repriseos = "0.5.1"
+details = """Open Hebrew Metadata from the song or Now Playing context menu to read the title, artist, and album. Use the click wheel to pan longer lines. This screen includes its own Hebrew glyphs. Native music views require Hebrew-capable system fonts. Tested with RepriseOS v0.5.1 on the iPod Classic 7G in QEMU."""
+
+[[screenshots]]
+file = "screenshots/metadata.png"
+alt = "Hebrew Metadata on an iPod Classic emulator shows the title, artist, and album. The long mixed Hebrew and English title starts on the right and has an ellipsis on the left."

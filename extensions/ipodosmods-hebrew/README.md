@@ -23,6 +23,21 @@ the left, so the letters move right. The same reading order applies when the
 wheel pans the metadata screen. Leading digits and punctuation do not decide
 the direction.
 
+## Install
+
+The build produces `build/ipodosmods-hebrew.rvx`. Connect an iPod already
+running RepriseOS v0.5.1. In the RepriseOS Installer, choose **Manage
+extensions**, install the local RVX, and choose **Restart iPod**. For a manual
+install, copy `ipodosmods-hebrew.rvx` to `/Reprise/Extensions/` on the iPod,
+eject it, and restart into RepriseOS.
+
+Look for **Hebrew Metadata** in the song or Now Playing context menu. If the
+extension is disabled, enable it in **Settings → Extensions**. The metadata
+screen works with the original Apple system fonts in the v0.5.1 QEMU test.
+Hebrew lettering in native music views still needs Hebrew-capable system
+fonts. The RVX carries the metadata screen's glyph atlas and leaves the system
+fonts on disk untouched.
+
 ## Build
 
 Use the [RepriseOS v0.5.1 SDK](https://github.com/RepriseOS/repriseos/releases/tag/v0.5.1),
