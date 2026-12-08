@@ -1,0 +1,28 @@
+id = "ipodosmods-hebrew"
+name = "Hebrew Metadata"
+description = "Displays Hebrew and mixed-direction music metadata."
+version = "0.2.0"
+author = "iPodOSMods"
+license = "GPL-3.0-only"
+api = "2.4"
+category = "media"
+
+[[module]]
+name = "main"
+trigger = "always"
+
+# Copy of the display string that the marquee uses to build its scrolling layout.
+[[site]]
+name = "marquee_copy_display_text"
+address = 0x081a8a24
+kind = "call"
+expected = 0xeb031110
+argc = 2
+
+# Prime the music metadata fields before the firmware builds screen glyph caches.
+[[site]]
+name = "preload_screen_definition_glyphs"
+address = 0x081af3c0
+kind = "call"
+expected = 0xeb0000f4
+argc = 2
