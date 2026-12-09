@@ -3,16 +3,9 @@
 #include "metadata_draw.h"
 #include <SheenBidi/SheenBidi.h>
 
-struct glyph {
-    uint16_t codepoint;
-    int8_t left, top;
-    uint8_t width, height, advance;
-    uint16_t pixels;
-};
-
 #include "hebrew_glyphs.inc"
 
-static const struct glyph *lookup(SBCodepoint codepoint)
+const struct glyph *hebrew_glyph_lookup(uint32_t codepoint)
 {
     if (codepoint < 0x0590 || codepoint > 0x05ff)
         return NULL;
@@ -29,13 +22,18 @@ static const struct glyph *lookup(SBCodepoint codepoint)
     return NULL;
 }
 
+const uint8_t *hebrew_glyph_pixels(const struct glyph *glyph)
+{
+    return glyph_pixels + glyph->pixels;
+}
+
 static void paint_glyph(const struct glyph *glyph, int pen, int baseline,
                         int left, int right, rv_color color)
 {
     int x = pen + glyph->left;
     int y = baseline + glyph->top;
     for (unsigned row = 0; row < glyph->height; ++row) {
-        const uint8_t *pixels = glyph_pixels + glyph->pixels + row * glyph->width;
+        const uint8_t *pixels = hebrew_glyph_pixels(glyph) + row * glyph->width;
         for (unsigned begin = 0; begin < glyph->width;) {
             unsigned end = begin + 1;
             while (end < glyph->width && pixels[end] == pixels[begin])
@@ -65,7 +63,7 @@ static int line(const SBCodepointSequence *sequence, int x, int y,
         SBCodepoint cp = SBCodepointSequenceGetCodepointAt(sequence, &index);
         if (index <= first || index > first + 4 || cp == '\n' || cp == '\r')
             break;
-        const struct glyph *glyph = lookup(cp);
+        const struct glyph *glyph = hebrew_glyph_lookup(cp);
         if (glyph) {
             int origin = pen;
             if (!glyph->advance)

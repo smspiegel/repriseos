@@ -2,6 +2,7 @@
 
 #include "hebrew_visual.h"
 #include "metadata_draw.h"
+#include "native_glyphs.h"
 #include "rv_api.h"
 #include "rv_libc.h"
 #include "rv_media.h"
@@ -341,6 +342,9 @@ static const struct rv_hook hooks[] = {
     RV_HOOK_FILTER(RV_RAW_SITE(0), set_marquee_text),
     RV_HOOK_FILTER(RV_RAW_SITE(1), preload_hebrew),
     RV_HOOK_FILTER(RV_RAW_SITE(2), draw_marquee),
+    RV_HOOK_FILTER(RV_RAW_SITE(3), native_glyph_index),
+    RV_HOOK_FILTER(RV_RAW_SITE(4), native_glyph_metrics),
+    RV_HOOK_POINTER(RV_RAW_SITE(5), native_glyph_render),
 };
 
 static const struct rv_screen screens[] = {
