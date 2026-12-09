@@ -12,8 +12,7 @@ enum {
     ATLAS_PPEM = 18,
     MAX_PPEM = 64,
     SMALL_FONT_PPEM = 13,
-    COMPACT_WIDTH_PPEM = 11,
-    COMPACT_HEIGHT_PPEM = 12,
+    COMPACT_ATLAS_PPEM = 16,
     SCALABLE_FONT_SLOT = 0x64,
     SCALABLE_FONT_SIZE = 0x68,
     FREETYPE_SIZE_PPEM = 0x0c,
@@ -62,12 +61,12 @@ static enum raster_size calculate_metrics(const void *font, const struct glyph *
     if (!ppem[0] || !ppem[1] || ppem[0] > MAX_PPEM || ppem[1] > MAX_PPEM)
         return RASTER_UNAVAILABLE;
     unsigned x_ppem = ppem[0], y_ppem = ppem[1];
-    /* The 2.0.5 small face is used by album track rows and secondary labels.
-     * Keep one set of metrics and pixels per cached font and glyph index. */
+    /* In the 2.0.5 small face, Latin capitals occupy ten pixels above
+     * the baseline. At this scale the typical 11px Hebrew letter does too.
+     * Keep one proportional scale per cached face. */
     int compact = x_ppem == SMALL_FONT_PPEM && y_ppem == SMALL_FONT_PPEM;
     if (compact) {
-        x_ppem = COMPACT_WIDTH_PPEM;
-        y_ppem = COMPACT_HEIGHT_PPEM;
+        x_ppem = y_ppem = COMPACT_ATLAS_PPEM;
     }
     int left = scaled(glyph->left, x_ppem);
     unsigned width = extent(glyph->width, x_ppem);
