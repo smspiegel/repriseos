@@ -3,14 +3,13 @@
 #include "metadata_draw.h"
 #include <assert.h>
 #include <stddef.h>
-#include <string.h>
 
 /* Run the real rasterizer on the host, where ARM interworking is unnecessary. */
 #undef RV_ARM
 #define RV_ARM
 #include "native_glyphs.c"
 
-static const struct glyph dot = {0x05d0, 0, -5, 5, 5, 5, 0};
+static const struct glyph dot = {0x05d0, 0, 0, 3, 3, 3, 0};
 
 const struct glyph *hebrew_glyph_lookup(uint32_t codepoint)
 {
@@ -19,7 +18,7 @@ const struct glyph *hebrew_glyph_lookup(uint32_t codepoint)
 
 const uint8_t *hebrew_glyph_pixels(const struct glyph *glyph)
 {
-    static const uint8_t pixels[25] = {[12] = 15};
+    static const uint8_t pixels[9] = {0, 0, 0, 0, 15, 0, 0, 0, 0};
     assert(glyph == &dot);
     return pixels;
 }
@@ -45,28 +44,15 @@ int main(void)
         const uint16_t *size;
     } font = {.size = size};
     assert(offsetof(struct fake_font, size) == SCALABLE_FONT_SIZE);
-    const struct glyph body = {0x05d0, 0, -11, 11, 11, 11, 0};
-    struct native_metrics metrics;
-    assert(calculate_metrics(&font, &body, &metrics) == RASTER_COMPACT);
-    assert(metrics.width == 10 && metrics.height == 10);
-    assert(metrics.top == 10 && metrics.advance == 10);
-
     uint32_t index = native_glyph_index(0, dot.codepoint, NULL);
-    uint8_t output[25];
-    memset(output, 0x55, sizeof(output));
-    assert(native_glyph_render(&font, 0, index, output, 5));
-    const uint8_t expected[] = {
-        0,  0,  0,  0,  0x55,
-        0,  41, 41, 0,  0x55,
-        0,  41, 41, 0,  0x55,
-        0,  0,  0,  0,  0x55,
-        0x55, 0x55, 0x55, 0x55, 0x55,
-    };
-    assert(memcmp(output, expected, sizeof(output)) == 0);
-    assert(!native_glyph_render(&font, 0, index, output, 3));
+    uint8_t output[9] = {0, 0, 0x55, 0, 0, 0x55, 0x55, 0x55, 0x55};
+    assert(native_glyph_render(&font, 0, index, output, 3));
+    assert(output[0] == 28 && output[1] == 28 && output[3] == 28 && output[4] == 28);
+    assert(output[2] == 0x55 && output[5] == 0x55 && output[6] == 0x55);
+    assert(!native_glyph_render(&font, 0, index, output, 1));
 
     size[FREETYPE_SIZE_PPEM / 2] = size[FREETYPE_SIZE_PPEM / 2 + 1] = 18;
-    assert(native_glyph_render(&font, 0, index, output, 5));
+    assert(native_glyph_render(&font, 0, index, output, 3));
     for (unsigned i = 0; i < sizeof(output); ++i)
-        assert(output[i] == (i == 12 ? 255 : 0));
+        assert(output[i] == (i == 4 ? 255 : 0));
 }

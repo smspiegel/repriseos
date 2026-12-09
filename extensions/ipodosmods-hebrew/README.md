@@ -14,11 +14,10 @@ Now Playing, and Cover Flow views, including the album's track list. The
 firmware uses the bundled Hebrew glyphs when its own scalable font is
 missing one. The media library and its sort keys stay in logical order.
 
-In the small font used for Cover Flow's opened-album artist and track rows,
-Hebrew is scaled proportionally. A typical Hebrew letter matches the height
-and baseline of the Latin capitals in the same row. On the carousel, an
-overflowing caption with Hebrew can use the small font. Album headings keep
-their original size.
+Hebrew glyphs are smaller in the native small font used by Cover Flow's
+opened-album artist and track rows. On the carousel, a Hebrew-containing
+artist caption uses the small font when it overflows at its usual size.
+Album headings keep their original size.
 
 Each title, artist, and album field keeps its normal alignment when it fits.
 For an overflowing line whose first strong character is right-to-left, the
