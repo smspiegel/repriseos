@@ -129,6 +129,49 @@ static int input(const struct rv_context *ctx, const struct rv_input *event)
 
 /* TextView_DrawString reads this alignment byte before laying out the line. */
 enum { TEXT_HORIZONTAL_ALIGNMENT = 0xe9, TEXT_ALIGN_RIGHT = 2 };
+enum { NOW_PLAYING_ARTIST = 0x0dad08cb, NOW_PLAYING_ALBUM = 0x0dad08cc };
+
+struct label_font {
+    uint32_t words[2];
+    uint8_t flags;
+    int changed;
+};
+
+static void restore_label_font(void *graphics, const struct label_font *saved)
+{
+    if (saved->changed) {
+        GraphicsContext_SetFont(graphics, saved->words);
+        RV_FIELD(graphics, GraphicsContext_font_flags, uint8_t) = saved->flags;
+    }
+}
+
+static int measure_label(uint8_t *view, void *graphics, const char *text,
+                         int width, struct label_font *saved)
+{
+    View_BindGraphicsContext(view, graphics);
+    int measured = GraphicsContext_MeasureUtf8(graphics, text);
+    if (RV_FIELD(view, View_id, uint32_t) != RES_CoverFlow_AlbumArtist_Text ||
+        width <= 0 || measured <= width)
+        return measured;
+
+    /* The album backside already uses and preloads this native font size. */
+    static uint32_t font[2];
+    if (!font[0])
+        Font_Construct(font, "Helvetica", 0x3a, 0);
+    if (!font[0])
+        return measured;
+
+    memcpy(saved->words, (uint8_t *)graphics + GraphicsContext_font, sizeof(saved->words));
+    saved->flags = RV_FIELD(graphics, GraphicsContext_font_flags, uint8_t);
+    saved->changed = 1;
+    GraphicsContext_SetFont(graphics, font);
+    int compact = GraphicsContext_MeasureUtf8(graphics, text);
+    if (compact > 0 && compact < measured)
+        return compact;
+    restore_label_font(graphics, saved);
+    saved->changed = 0;
+    return measured;
+}
 
 /* The firmware lays out these strings after RVX has reordered them. Reuse
  * the native renderer for the shortened string, including its view styling. */
@@ -156,11 +199,7 @@ static const char *scroll_right(uint32_t view, const char *logical, void *graphi
 
 static int should_scroll(const uint8_t *view)
 {
-    enum {
-        VIEW_HIGHLIGHTED = 8,
-        NOW_PLAYING_ARTIST = 0x0dad08cb,
-        NOW_PLAYING_ALBUM = 0x0dad08cc,
-    };
+    enum { VIEW_HIGHLIGHTED = 8 };
     uint32_t id = *(const uint32_t *)(view + View_id);
     uint32_t flags = *(const uint32_t *)(view + View_flags);
     return (flags & VIEW_HIGHLIGHTED) || id == NOW_PLAYING_ARTIST || id == NOW_PLAYING_ALBUM ||
@@ -176,26 +215,30 @@ static uint32_t draw_hebrew_text(uint32_t view, uint32_t text, uint32_t style,
     char visual[FIELD_BYTES + 3];
     const char *logical = (const char *)(uintptr_t)text;
     const char *display = hebrew_visual_order(logical, visual + 3, FIELD_BYTES);
-    if (display == logical || !metadata_starts_rtl(logical, FIELD_BYTES))
-        return rv_hook_next(next, view, (uintptr_t)display, style, 0, 0, 0);
+    if (display == logical)
+        return rv_hook_next(next, view, text, style, 0, 0, 0);
 
     uint8_t *native = (uint8_t *)(uintptr_t)view;
+    int rtl = metadata_starts_rtl(logical, FIELD_BYTES);
+    if (!rtl && RV_FIELD(native, View_id, uint32_t) != RES_CoverFlow_AlbumArtist_Text)
+        return rv_hook_next(next, view, (uintptr_t)display, style, 0, 0, 0);
+
     void *graphics = native + TextView_context;
     int32_t rect[4];
     View_GetLocalContentRect(native, rect);
     int width = rect[3] - rect[1];
-    View_BindGraphicsContext(native, graphics);
-    int overflow = GraphicsContext_MeasureUtf8(graphics, display) - width;
-    if (width <= 0 || overflow <= 0)
-        return rv_hook_next(next, view, (uintptr_t)display, style, 0, 0, 0);
-
-    display = should_scroll(native)
-        ? scroll_right(view, logical, graphics, visual + 3, width, overflow)
-        : fit_right(graphics, visual + 3, width);
+    struct label_font saved = {0};
+    int overflow = measure_label(native, graphics, display, width, &saved) - width;
     uint8_t alignment = native[TEXT_HORIZONTAL_ALIGNMENT];
-    native[TEXT_HORIZONTAL_ALIGNMENT] = TEXT_ALIGN_RIGHT;
+    if (rtl && width > 0 && overflow > 0) {
+        display = should_scroll(native)
+            ? scroll_right(view, logical, graphics, visual + 3, width, overflow)
+            : fit_right(graphics, visual + 3, width);
+        native[TEXT_HORIZONTAL_ALIGNMENT] = TEXT_ALIGN_RIGHT;
+    }
     uint32_t result = rv_hook_next(next, view, (uintptr_t)display, style, 0, 0, 0);
     native[TEXT_HORIZONTAL_ALIGNMENT] = alignment;
+    restore_label_font(graphics, &saved);
     return result;
 }
 
@@ -295,19 +338,22 @@ static uint32_t draw_marquee(uint32_t view, uint32_t text, uint32_t style, const
     int32_t rect[4];
     View_GetLocalContentRect(native, rect);
     int width = rect[3] - rect[1];
-    View_BindGraphicsContext(native, graphics);
-    int overflow = GraphicsContext_MeasureUtf8(graphics, visual + 3) - width;
-    if (width <= 0 || overflow <= 0)
+    struct label_font saved = {0};
+    int overflow = measure_label(native, graphics, visual + 3, width, &saved) - width;
+    if (width <= 0 || (overflow <= 0 && !saved.changed))
         return rv_hook_next(next, view, text, style, 0, 0, 0);
 
-    const char *visible = scroll_right(view, logical, graphics, visual + 3, width, overflow);
+    const char *visible = overflow > 0
+        ? scroll_right(view, logical, graphics, visual + 3, width, overflow) : visual + 3;
     uint8_t alignment = native[TEXT_HORIZONTAL_ALIGNMENT];
     uint32_t saved_view = drawing_marquee_view;
     drawing_marquee_view = view;
-    native[TEXT_HORIZONTAL_ALIGNMENT] = TEXT_ALIGN_RIGHT;
+    if (overflow > 0)
+        native[TEXT_HORIZONTAL_ALIGNMENT] = TEXT_ALIGN_RIGHT;
     TextView_DrawString(native, visible, (void *)(uintptr_t)style);
     native[TEXT_HORIZONTAL_ALIGNMENT] = alignment;
     drawing_marquee_view = saved_view;
+    restore_label_font(graphics, &saved);
     return 0;
 }
 
