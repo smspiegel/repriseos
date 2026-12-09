@@ -14,10 +14,10 @@ Now Playing, and Cover Flow views, including the album's track list. The
 firmware uses the bundled Hebrew glyphs when its own scalable font is
 missing one. The media library and its sort keys stay in logical order.
 
-Hebrew glyphs are smaller in the native small font used by Cover Flow's
-opened-album artist and track rows. On the carousel, a Hebrew-containing
-artist caption uses the small font when it overflows at its usual size.
-Album headings keep their original size.
+Each native view keeps its stock font size. The fallback scales both axes
+with the native face and adjusts the vertical placement of outlying marks
+to fit its ascent and descent. The original glyph size is retained during
+scrolling.
 
 Each title, artist, and album field keeps its normal alignment when it fits.
 For an overflowing line whose first strong character is right-to-left, the
@@ -72,5 +72,6 @@ image for earlier extension versions.
 
 The package was built with the RVX 2.6 SDK and requires API 2.5 or newer. Host
 checks cover Hebrew visual order, mixed text and numbers, Japanese and English,
-combining marks, and clipping during long-title scrolling. The QEMU runtime
-check requires the matching RepriseOS 2.0.5 OSOS image.
+combining marks, clipping during long-title scrolling, and the native line
+bounds for all 87 bundled glyphs at five sizes. The QEMU runtime check
+requires the matching RepriseOS 2.0.5 OSOS image.

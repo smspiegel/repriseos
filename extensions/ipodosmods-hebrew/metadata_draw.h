@@ -5,6 +5,8 @@
 
 #include "rv_api.h"
 
+enum { HEBREW_FIRST = 0x0590, HEBREW_LAST = 0x05ff };
+
 struct glyph {
     uint16_t codepoint;
     int8_t left, top;

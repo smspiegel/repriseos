@@ -7,7 +7,7 @@
 
 const struct glyph *hebrew_glyph_lookup(uint32_t codepoint)
 {
-    if (codepoint < 0x0590 || codepoint > 0x05ff)
+    if (codepoint < HEBREW_FIRST || codepoint > HEBREW_LAST)
         return NULL;
     unsigned low = 0, high = sizeof(glyphs) / sizeof(glyphs[0]);
     while (low < high) {

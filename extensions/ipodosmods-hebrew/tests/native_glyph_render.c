@@ -3,24 +3,30 @@
 #include "metadata_draw.h"
 #include <assert.h>
 #include <stddef.h>
+#include <string.h>
 
 /* Run the real rasterizer on the host, where ARM interworking is unnecessary. */
 #undef RV_ARM
 #define RV_ARM
 #include "native_glyphs.c"
+#include "hebrew_glyphs.inc"
 
-static const struct glyph dot = {0x05d0, 0, 0, 3, 3, 3, 0};
+static const struct glyph dot = {0x0590, 0, 0, 3, 3, 3, 0};
 
 const struct glyph *hebrew_glyph_lookup(uint32_t codepoint)
 {
-    return codepoint == dot.codepoint ? &dot : NULL;
+    if (codepoint == dot.codepoint)
+        return &dot;
+    for (unsigned i = 0; i < sizeof(glyphs) / sizeof(glyphs[0]); ++i)
+        if (glyphs[i].codepoint == codepoint)
+            return &glyphs[i];
+    return NULL;
 }
 
 const uint8_t *hebrew_glyph_pixels(const struct glyph *glyph)
 {
     static const uint8_t pixels[9] = {0, 0, 0, 0, 15, 0, 0, 0, 0};
-    assert(glyph == &dot);
-    return pixels;
+    return glyph == &dot ? pixels : glyph_pixels + glyph->pixels;
 }
 
 uint32_t rv_hook_next(const void *next, uint32_t a, uint32_t b, uint32_t c, uint32_t d,
@@ -35,11 +41,45 @@ int ScalableFont_RenderGlyph(void *font, uint32_t flags, uint32_t index,
     return 0;
 }
 
+static void check_atlas(const void *font, unsigned ppem, int ascent, int descent)
+{
+    enum { STRIDE = 33 };
+    for (unsigned i = 0; i < sizeof(glyphs) / sizeof(glyphs[0]); ++i) {
+        const struct glyph *glyph = &glyphs[i];
+        struct native_metrics metrics;
+        assert(calculate_metrics(font, glyph, &metrics));
+        assert(metrics.width == (glyph->width * ppem + 9) / 18);
+        assert(metrics.height == (glyph->height * ppem + 9) / 18);
+        assert(metrics.advance == (int)(glyph->advance * ppem + 9) / 18);
+        int nominal_top = -(glyph->top * (int)ppem - 9) / 18;
+        assert(metrics.top <= ascent && (int)metrics.height - metrics.top <= descent);
+        if (nominal_top <= ascent && (int)metrics.height - nominal_top <= descent)
+            assert(metrics.top == nominal_top);
+        else
+            assert(metrics.top == ascent || (int)metrics.height - metrics.top == descent);
+        assert(metrics.width < STRIDE && metrics.height < STRIDE);
+
+        uint8_t pixels[STRIDE * STRIDE];
+        memset(pixels, 0x55, sizeof(pixels));
+        uint32_t index = native_glyph_index(0, glyph->codepoint, NULL);
+        assert(native_glyph_render((void *)font, 0, index, pixels, STRIDE));
+        unsigned ink = 0;
+        for (unsigned row = 0; row < metrics.height; ++row) {
+            for (unsigned col = 0; col < metrics.width; ++col)
+                ink += pixels[row * STRIDE + col];
+            assert(pixels[row * STRIDE + metrics.width] == 0x55);
+        }
+        assert(ink && pixels[metrics.height * STRIDE] == 0x55);
+    }
+}
+
 int main(void)
 {
     uint16_t size[FREETYPE_SIZE_PPEM / 2 + 2] = {[FREETYPE_SIZE_PPEM / 2] = 13, 13};
     struct fake_font {
-        uint8_t padding[SCALABLE_FONT_SLOT];
+        uint8_t padding[FONT_ASCENT];
+        int16_t ascent, descent;
+        uint8_t remaining[SCALABLE_FONT_SLOT - FONT_DESCENT - sizeof(int16_t)];
         uint32_t slot;
         const uint16_t *size;
     } font = {.size = size};
@@ -55,4 +95,14 @@ int main(void)
     assert(native_glyph_render(&font, 0, index, output, 3));
     for (unsigned i = 0; i < sizeof(output); ++i)
         assert(output[i] == (i == 4 ? 255 : 0));
+
+    const struct { unsigned ppem; int16_t ascent, descent; } sizes[] = {
+        {13, 11, 4}, {16, 13, 4}, {17, 14, 4}, {18, 15, 4}, {20, 16, 5},
+    };
+    for (unsigned i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
+        size[FREETYPE_SIZE_PPEM / 2] = size[FREETYPE_SIZE_PPEM / 2 + 1] = sizes[i].ppem;
+        font.ascent = sizes[i].ascent;
+        font.descent = sizes[i].descent;
+        check_atlas(&font, sizes[i].ppem, font.ascent, font.descent);
+    }
 }

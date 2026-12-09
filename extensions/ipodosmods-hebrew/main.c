@@ -128,61 +128,8 @@ static int input(const struct rv_context *ctx, const struct rv_input *event)
 }
 
 /* TextView_DrawString reads this alignment byte before laying out the line. */
-enum {
-    TEXT_HORIZONTAL_ALIGNMENT = 0xe9,
-    TEXT_ALIGN_RIGHT = 2,
-    TEXT_STYLE = 0xfc,
-    REGULAR_SMALL_FONT_SIZE = 0x3a,
-};
-
-enum {
-    MARQUEE_LAYOUT_WIDTH = 0x228,
-    MARQUEE_LEADING_INSET = 0x23c,
-    MARQUEE_MEASURED_WIDTH = 0x240,
-    MARQUEE_CACHE_BOUNDS = 0x44,
-};
-
-struct label_font {
-    uint32_t words[2];
-    uint8_t flags;
-    int changed;
-};
-
-static void restore_label_font(void *graphics, const struct label_font *saved)
-{
-    if (saved->changed) {
-        GraphicsContext_SetFont(graphics, saved->words);
-        RV_FIELD(graphics, GraphicsContext_font_flags, uint8_t) = saved->flags;
-    }
-}
-
-static int measure_label(uint8_t *view, void *graphics, const char *text,
-                         int width, struct label_font *saved)
-{
-    View_BindGraphicsContext(view, graphics);
-    int measured = GraphicsContext_MeasureUtf8(graphics, text);
-    if (RV_FIELD(view, View_id, uint32_t) != RES_CoverFlow_AlbumArtist_Text ||
-        width <= 0 || measured <= width)
-        return measured;
-
-    /* The album backside already uses and preloads this native font size. */
-    static uint32_t font[2];
-    if (!font[0])
-        Font_Construct(font, "Helvetica", REGULAR_SMALL_FONT_SIZE, 0);
-    if (!font[0])
-        return measured;
-
-    memcpy(saved->words, (uint8_t *)graphics + GraphicsContext_font, sizeof(saved->words));
-    saved->flags = RV_FIELD(graphics, GraphicsContext_font_flags, uint8_t);
-    saved->changed = 1;
-    GraphicsContext_SetFont(graphics, font);
-    int compact = GraphicsContext_MeasureUtf8(graphics, text);
-    if (compact > 0 && compact < measured)
-        return compact;
-    restore_label_font(graphics, saved);
-    saved->changed = 0;
-    return measured;
-}
+enum { TEXT_HORIZONTAL_ALIGNMENT = 0xe9, TEXT_ALIGN_RIGHT = 2 };
+enum { MARQUEE_CACHE_BOUNDS = 0x44 };
 
 /* The firmware lays out these strings after RVX has reordered them. Reuse
  * the native renderer for the shortened string, including its view styling. */
@@ -213,25 +160,23 @@ static uint32_t draw_hebrew_text(uint32_t view, uint32_t text, uint32_t style,
     if (display == logical)
         return rv_hook_next(next, view, text, style, 0, 0, 0);
 
-    uint8_t *native = (uint8_t *)(uintptr_t)view;
-    int rtl = metadata_starts_rtl(logical, FIELD_BYTES);
-    if (!rtl && RV_FIELD(native, View_id, uint32_t) != RES_CoverFlow_AlbumArtist_Text)
+    if (!metadata_starts_rtl(logical, FIELD_BYTES))
         return rv_hook_next(next, view, (uintptr_t)display, style, 0, 0, 0);
 
+    uint8_t *native = (void *)(uintptr_t)view;
     void *graphics = native + TextView_context;
     int32_t rect[4];
     View_GetLocalContentRect(native, rect);
     int width = rect[3] - rect[1];
-    struct label_font saved = {0};
-    int overflow = measure_label(native, graphics, display, width, &saved) - width;
+    View_BindGraphicsContext(native, graphics);
+    if (width <= 0 || GraphicsContext_MeasureUtf8(graphics, display) <= width)
+        return rv_hook_next(next, view, (uintptr_t)display, style, 0, 0, 0);
+
+    display = fit_right(graphics, visual + 3, width);
     uint8_t alignment = native[TEXT_HORIZONTAL_ALIGNMENT];
-    if (rtl && width > 0 && overflow > 0) {
-        display = fit_right(graphics, visual + 3, width);
-        native[TEXT_HORIZONTAL_ALIGNMENT] = TEXT_ALIGN_RIGHT;
-    }
+    native[TEXT_HORIZONTAL_ALIGNMENT] = TEXT_ALIGN_RIGHT;
     uint32_t result = rv_hook_next(next, view, (uintptr_t)display, style, 0, 0, 0);
     native[TEXT_HORIZONTAL_ALIGNMENT] = alignment;
-    restore_label_font(graphics, &saved);
     return result;
 }
 
@@ -263,39 +208,12 @@ static uint32_t draw_marquee(uint32_t view, uint32_t text, uint32_t style, const
     struct marquee_draw *previous = rtl_marquee;
     rtl_marquee = NULL;
 
-    struct label_font saved = {0};
-    const uint32_t *regular_style = RV_FIELD(native, TEXT_STYLE, const uint32_t *);
-    uint32_t compact_style[4];
-    if (hebrew_metadata_length(logical, FIELD_BYTES)) {
+    if (hebrew_metadata_length(logical, FIELD_BYTES) && metadata_starts_rtl(logical, FIELD_BYTES)) {
         View_GetLocalContentRect(native, draw.bounds);
-        if (metadata_starts_rtl(logical, FIELD_BYTES))
-            rtl_marquee = &draw;
-        if (regular_style && RV_FIELD(native, View_id, uint32_t) == RES_CoverFlow_AlbumArtist_Text) {
-            int width = draw.bounds[3] - draw.bounds[1];
-            int measured = measure_label(native, (void *)(uintptr_t)draw.graphics, logical, width,
-                                         &saved);
-            if (saved.changed) {
-                /* The offscreen glyph cache obtains its font size from the
-                 * view's style while the main context supplies its metrics. */
-                memcpy(compact_style, regular_style, sizeof(compact_style));
-                compact_style[1] = REGULAR_SMALL_FONT_SIZE;
-                compact_style[3] &= ~0xffu;
-                RV_FIELD(native, TEXT_STYLE, const uint32_t *) = compact_style;
-                /* The carousel can build a full-size cache before its first
-                 * draw. Let the native width-change path rebuild it once. */
-                int cached = RV_FIELD(native, MARQUEE_MEASURED_WIDTH, int32_t)
-                    - RV_FIELD(native, MARQUEE_LEADING_INSET, int32_t);
-                if (cached != measured)
-                    RV_FIELD(native, MARQUEE_LAYOUT_WIDTH, int32_t) = -1;
-            }
-        }
+        rtl_marquee = &draw;
     }
     uint32_t result = rv_hook_next(next, view, text, style, 0, 0, 0);
     rtl_marquee = previous;
-    if (saved.changed) {
-        RV_FIELD(native, TEXT_STYLE, const uint32_t *) = regular_style;
-        restore_label_font((void *)(uintptr_t)draw.graphics, &saved);
-    }
     if (draw.draw_ellipsis)
         TextView_DrawString(native, logical, (void *)(uintptr_t)style);
     return result;
@@ -346,16 +264,16 @@ void *ImportGlyphFields_Get(void);
 
 static uint32_t preload_hebrew(uint32_t preloader, uint32_t screen, const void *next)
 {
-    static const uint16_t letters[] = {
-        0x05d0, 0x05d1, 0x05d2, 0x05d3, 0x05d4, 0x05d5, 0x05d6, 0x05d7, 0x05d8,
-        0x05d9, 0x05da, 0x05db, 0x05dc, 0x05dd, 0x05de, 0x05df, 0x05e0, 0x05e1,
-        0x05e2, 0x05e3, 0x05e4, 0x05e5, 0x05e6, 0x05e7, 0x05e8, 0x05e9, 0x05ea,
-    };
     static const uint8_t music_fields[] = {0, 1, 2, 3, 5};
     void *fields = ImportGlyphFields_Get();
     if (fields) {
+        uint16_t codepoints[HEBREW_LAST - HEBREW_FIRST + 1];
+        unsigned count = 0;
+        for (unsigned codepoint = HEBREW_FIRST; codepoint <= HEBREW_LAST; ++codepoint)
+            if (hebrew_glyph_lookup(codepoint))
+                codepoints[count++] = codepoint;
         for (unsigned i = 0; i < RV_COUNT(music_fields); ++i)
-            ImportGlyphFields_AddUtf16(fields, music_fields[i], letters, RV_COUNT(letters));
+            ImportGlyphFields_AddUtf16(fields, music_fields[i], codepoints, count);
     }
     return rv_hook_next(next, preloader, screen, 0, 0, 0, 0);
 }
