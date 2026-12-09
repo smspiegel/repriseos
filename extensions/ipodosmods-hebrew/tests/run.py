@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run host-side tests of the RTL conversion and drawing bounds."""
+"""Run host-side tests of RTL conversion, drawing bounds, and glyph coverage."""
 
 import os
 from pathlib import Path
@@ -12,18 +12,20 @@ root = Path(__file__).resolve().parents[1]
 sdk = Path(sys.argv[1]).resolve()
 vendor = root / "vendor" / "SheenBidi"
 with tempfile.TemporaryDirectory() as work:
+    cc = [
+        os.environ.get("HOST_CC", "cc"),
+        "-std=c99",
+        "-g",
+        "-fsanitize=address,undefined",
+        "-I",
+        str(root),
+        "-I",
+        str(sdk),
+    ]
     executable = Path(work) / "display-test"
     subprocess.run(
-        [
-            os.environ.get("HOST_CC", "cc"),
-            "-std=c99",
-            "-g",
-            "-fsanitize=address,undefined",
+        cc + [
             "-DSB_CONFIG_UNITY",
-            "-I",
-            str(root),
-            "-I",
-            str(sdk),
             "-I",
             str(vendor / "Headers"),
             str(vendor / "Source" / "SheenBidi.c"),
@@ -33,6 +35,13 @@ with tempfile.TemporaryDirectory() as work:
             "-o",
             str(executable),
         ],
+        check=True,
+    )
+    subprocess.run([str(executable)], check=True)
+
+    executable = Path(work) / "native-glyph-test"
+    subprocess.run(
+        cc + [str(root / "tests" / "native_glyph_render.c"), "-o", str(executable)],
         check=True,
     )
     subprocess.run([str(executable)], check=True)

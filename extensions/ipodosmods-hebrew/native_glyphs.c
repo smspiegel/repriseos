@@ -24,6 +24,8 @@ struct native_metrics {
     int16_t advance, left, reserved_short, top;
 };
 
+enum raster_size { RASTER_UNAVAILABLE, RASTER_STANDARD, RASTER_COMPACT };
+
 extern int ScalableFont_RenderGlyph(void *font, uint32_t flags, uint32_t index,
                                     uint8_t *destination, unsigned stride);
 
@@ -47,22 +49,23 @@ static unsigned extent(unsigned value, unsigned ppem)
     return value && !pixels ? 1 : pixels;
 }
 
-static int calculate_metrics(const void *font, const struct glyph *glyph,
-                             struct native_metrics *out)
+static enum raster_size calculate_metrics(const void *font, const struct glyph *glyph,
+                                          struct native_metrics *out)
 {
     const uint8_t *bytes = font;
     if (*(const uint32_t *)(bytes + SCALABLE_FONT_SLOT) == UINT32_MAX)
-        return 0;
+        return RASTER_UNAVAILABLE;
     const uint8_t *size = *(const uint8_t *const *)(bytes + SCALABLE_FONT_SIZE);
     if (!size)
-        return 0;
+        return RASTER_UNAVAILABLE;
     const uint16_t *ppem = (const uint16_t *)(size + FREETYPE_SIZE_PPEM);
     if (!ppem[0] || !ppem[1] || ppem[0] > MAX_PPEM || ppem[1] > MAX_PPEM)
-        return 0;
+        return RASTER_UNAVAILABLE;
     unsigned x_ppem = ppem[0], y_ppem = ppem[1];
     /* The 2.0.5 small face is used by album track rows and secondary labels.
      * Keep one set of metrics and pixels per cached font and glyph index. */
-    if (x_ppem == SMALL_FONT_PPEM && y_ppem == SMALL_FONT_PPEM) {
+    int compact = x_ppem == SMALL_FONT_PPEM && y_ppem == SMALL_FONT_PPEM;
+    if (compact) {
         x_ppem = COMPACT_WIDTH_PPEM;
         y_ppem = COMPACT_HEIGHT_PPEM;
     }
@@ -75,7 +78,7 @@ static int calculate_metrics(const void *font, const struct glyph *glyph,
         .advance = extent(glyph->advance, x_ppem), .left = left,
         .top = -scaled(glyph->top, y_ppem),
     };
-    return 1;
+    return compact ? RASTER_COMPACT : RASTER_STANDARD;
 }
 
 uint32_t native_glyph_index(uint32_t font, uint32_t codepoint, const void *next)
@@ -92,7 +95,38 @@ uint32_t native_glyph_metrics(uint32_t font, uint32_t index, uint32_t output,
     if (!glyph)
         return rv_hook_next(next, font, index, output, 0, 0, 0);
     return calculate_metrics((const void *)(uintptr_t)font, glyph,
-                             (struct native_metrics *)(uintptr_t)output);
+                             (struct native_metrics *)(uintptr_t)output) != RASTER_UNAVAILABLE;
+}
+
+static unsigned overlap(unsigned from, unsigned to, unsigned cell, unsigned unit)
+{
+    unsigned start = cell * unit, end = start + unit;
+    return (end < to ? end : to) - (start > from ? start : from);
+}
+
+static void render_compact(const struct glyph *glyph, const uint8_t *source,
+                           unsigned width, unsigned height, uint8_t *destination,
+                           unsigned stride)
+{
+    /* In this integer grid, each output pixel covers glyph->width by glyph->height
+     * units. Weight each intersecting source pixel by the area it contributes. */
+    unsigned area = glyph->width * glyph->height;
+    for (unsigned y = 0; y < height; ++y) {
+        unsigned top = y * glyph->height, bottom = top + glyph->height;
+        for (unsigned x = 0; x < width; ++x) {
+            unsigned left = x * glyph->width, right = left + glyph->width;
+            unsigned coverage = 0;
+            for (unsigned row = top / height; row * height < bottom; ++row) {
+                unsigned weight_y = overlap(top, bottom, row, height);
+                for (unsigned column = left / width; column * width < right; ++column) {
+                    unsigned weight_x = overlap(left, right, column, width);
+                    coverage += source[row * glyph->width + column] * weight_x * weight_y;
+                }
+            }
+            destination[x] = (coverage * 17 + area / 2) / area;
+        }
+        destination += stride;
+    }
 }
 
 /* This vtable method has a fifth argument (stride). The raw word binding
@@ -105,9 +139,16 @@ RV_ARM int native_glyph_render(void *font, uint32_t flags, uint32_t index,
         return ScalableFont_RenderGlyph(font, flags, index, destination, stride);
 
     struct native_metrics metrics;
-    if (!calculate_metrics(font, glyph, &metrics) || stride < metrics.width)
+    enum raster_size raster = calculate_metrics(font, glyph, &metrics);
+    if (raster == RASTER_UNAVAILABLE || stride < metrics.width)
         return 0;
+    if (!metrics.width || !metrics.height)
+        return 1;
     const uint8_t *source = hebrew_glyph_pixels(glyph);
+    if (raster == RASTER_COMPACT) {
+        render_compact(glyph, source, metrics.width, metrics.height, destination, stride);
+        return 1;
+    }
     for (unsigned y = 0; y < metrics.height; ++y) {
         unsigned row = y * glyph->height / metrics.height;
         for (unsigned x = 0; x < metrics.width; ++x) {
