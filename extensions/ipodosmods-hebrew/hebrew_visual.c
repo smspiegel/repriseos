@@ -100,10 +100,10 @@ static int append_line(SBAlgorithmRef algorithm, const SBCodepointSequence *sequ
     return success;
 }
 
-const char *hebrew_visual_order(const char *text, char *output, size_t capacity)
+size_t hebrew_metadata_length(const char *text, size_t capacity)
 {
     if (!text || !capacity)
-        return text;
+        return 0;
 
     size_t length = 0;
     int hebrew = 0;
@@ -114,7 +114,13 @@ const char *hebrew_visual_order(const char *text, char *output, size_t capacity)
             hebrew |= next >= 0x90 && next <= 0xaa;
         }
     }
-    if (!hebrew || length == capacity)
+    return hebrew && length < capacity ? length : 0;
+}
+
+const char *hebrew_visual_order(const char *text, char *output, size_t capacity)
+{
+    size_t length = hebrew_metadata_length(text, capacity);
+    if (!length)
         return text;
 
     SBCodepointSequence sequence = {SBStringEncodingUTF8, text, length};

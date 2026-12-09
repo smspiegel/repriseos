@@ -21,11 +21,11 @@ Album headings keep their original size.
 
 Each title, artist, and album field keeps its normal alignment when it fits.
 For an overflowing line whose first strong character is right-to-left, the
-visible text starts at the right edge and the ellipsis goes on the left.
-Selected rows and active Now Playing and Cover Flow labels reveal more text to
-the left, so the letters move right. The same reading order applies when the
-wheel pans the metadata screen. Leading digits and punctuation do not decide
-the direction.
+resting text starts at the right edge with a left ellipsis. In views that
+scroll, the native marquee controls the delay, pixel steps, wrap, and focus
+resets. The Hebrew text moves right to reveal more text on the left. The same
+reading order applies when the wheel pans the metadata screen. Leading digits
+and punctuation do not decide the direction.
 
 ## Install
 

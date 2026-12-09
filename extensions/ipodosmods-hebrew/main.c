@@ -128,8 +128,19 @@ static int input(const struct rv_context *ctx, const struct rv_input *event)
 }
 
 /* TextView_DrawString reads this alignment byte before laying out the line. */
-enum { TEXT_HORIZONTAL_ALIGNMENT = 0xe9, TEXT_ALIGN_RIGHT = 2 };
-enum { NOW_PLAYING_ARTIST = 0x0dad08cb, NOW_PLAYING_ALBUM = 0x0dad08cc };
+enum {
+    TEXT_HORIZONTAL_ALIGNMENT = 0xe9,
+    TEXT_ALIGN_RIGHT = 2,
+    TEXT_STYLE = 0xfc,
+    REGULAR_SMALL_FONT_SIZE = 0x3a,
+};
+
+enum {
+    MARQUEE_LAYOUT_WIDTH = 0x228,
+    MARQUEE_LEADING_INSET = 0x23c,
+    MARQUEE_MEASURED_WIDTH = 0x240,
+    MARQUEE_CACHE_BOUNDS = 0x44,
+};
 
 struct label_font {
     uint32_t words[2];
@@ -157,7 +168,7 @@ static int measure_label(uint8_t *view, void *graphics, const char *text,
     /* The album backside already uses and preloads this native font size. */
     static uint32_t font[2];
     if (!font[0])
-        Font_Construct(font, "Helvetica", 0x3a, 0);
+        Font_Construct(font, "Helvetica", REGULAR_SMALL_FONT_SIZE, 0);
     if (!font[0])
         return measured;
 
@@ -193,25 +204,9 @@ static const char *fit_right(void *graphics, char *display, int width)
     return start - 3;
 }
 
-static uint32_t drawing_marquee_view;
-static const char *scroll_right(uint32_t view, const char *logical, void *graphics,
-                                char *display, int width, int overflow);
-
-static int should_scroll(const uint8_t *view)
-{
-    enum { VIEW_HIGHLIGHTED = 8 };
-    uint32_t id = *(const uint32_t *)(view + View_id);
-    uint32_t flags = *(const uint32_t *)(view + View_flags);
-    return (flags & VIEW_HIGHLIGHTED) || id == NOW_PLAYING_ARTIST || id == NOW_PLAYING_ALBUM ||
-           id == RES_CoverFlow_AlbumTitle_Text || id == RES_CoverFlow_AlbumArtist_Text ||
-           id == RES_CoverFlow_Backside_AlbumTitle_Text || id == RES_CoverFlow_Backside_AlbumArtist_Text;
-}
-
 static uint32_t draw_hebrew_text(uint32_t view, uint32_t text, uint32_t style,
                                  const void *next)
 {
-    if (view == drawing_marquee_view)
-        return rv_hook_next(next, view, text, style, 0, 0, 0);
     char visual[FIELD_BYTES + 3];
     const char *logical = (const char *)(uintptr_t)text;
     const char *display = hebrew_visual_order(logical, visual + 3, FIELD_BYTES);
@@ -231,9 +226,7 @@ static uint32_t draw_hebrew_text(uint32_t view, uint32_t text, uint32_t style,
     int overflow = measure_label(native, graphics, display, width, &saved) - width;
     uint8_t alignment = native[TEXT_HORIZONTAL_ALIGNMENT];
     if (rtl && width > 0 && overflow > 0) {
-        display = should_scroll(native)
-            ? scroll_right(view, logical, graphics, visual + 3, width, overflow)
-            : fit_right(graphics, visual + 3, width);
+        display = fit_right(graphics, visual + 3, width);
         native[TEXT_HORIZONTAL_ALIGNMENT] = TEXT_ALIGN_RIGHT;
     }
     uint32_t result = rv_hook_next(next, view, (uintptr_t)display, style, 0, 0, 0);
@@ -242,127 +235,111 @@ static uint32_t draw_hebrew_text(uint32_t view, uint32_t text, uint32_t style,
     return result;
 }
 
-enum {
-    MARQUEE_INTERVAL_MS = 80,
-    MARQUEE_PAUSE_US = 1250000,
-    MARQUEE_PIXEL_US = 40000,
-    MARQUEE_RECENT_US = 500000,
+/* A native marquee stores the logical string for change detection and a separate
+ * string per cached line. Only the line's rasterizer needs visual order. */
+static RV_ARM uint32_t prepare_marquee_line(uint32_t string, const void *next)
+{
+    uint32_t original = rv_hook_next(next, string, 0, 0, 0, 0, 0);
+    char visual[FIELD_BYTES];
+    if (hebrew_visual_order((const char *)(uintptr_t)original, visual, sizeof(visual)) != visual)
+        return original;
+    NativeString_AssignUtf8((void *)(uintptr_t)string, visual);
+    return rv_hook_next(next, string, 0, 0, 0, 0, 0);
+}
+
+struct marquee_draw {
+    uint32_t graphics;
+    int32_t bounds[4];
+    int draw_ellipsis;
 };
 
-/* View addresses are keys only. A timer always redraws the current UI and
- * never dereferences a view that might have been destroyed or recycled. */
-static struct marquee_state {
-    uint32_t view, text_hash, started, seen;
-    int overflow;
-} marquees[4];
-static struct rv_timer *marquee_timer;
-
-static void redraw_marquees(void *unused)
-{
-    (void)unused;
-    uint32_t now = Clock_GetMicroseconds();
-    int active = 0;
-    for (unsigned i = 0; i < RV_COUNT(marquees); ++i) {
-        struct marquee_state *state = &marquees[i];
-        if (state->view && state->overflow > 0 && now - state->seen < MARQUEE_RECENT_US)
-            active = 1;
-    }
-    if (active)
-        rv_ui_redraw(extension);
-    else
-        rv_timer_cancel(extension, &marquee_timer);
-}
-
-static int marquee_offset(uint32_t view, const char *logical, int overflow)
-{
-    uint32_t now = Clock_GetMicroseconds();
-    uint32_t hash = 2166136261u;
-    while (*logical)
-        hash = (hash ^ (uint8_t)*logical++) * 16777619u;
-    struct marquee_state *oldest = &marquees[0];
-    struct marquee_state *state = NULL;
-    for (unsigned i = 0; i < RV_COUNT(marquees); ++i) {
-        struct marquee_state *candidate = &marquees[i];
-        if (candidate->view == view) {
-            state = candidate;
-            break;
-        }
-        if (!candidate->view || now - candidate->seen > now - oldest->seen)
-            oldest = candidate;
-    }
-    if (!state)
-        state = oldest;
-    if (state->view != view || state->text_hash != hash || now - state->seen >= MARQUEE_RECENT_US)
-        *state = (struct marquee_state){view, hash, now, now, overflow};
-
-    uint32_t elapsed = now - state->started;
-    uint32_t pixels = elapsed > MARQUEE_PAUSE_US ? (elapsed - MARQUEE_PAUSE_US) / MARQUEE_PIXEL_US : 0;
-    state->seen = now;
-    state->overflow = pixels < (uint32_t)overflow ? overflow : 0;
-    if (state->overflow && !marquee_timer)
-        marquee_timer = rv_timer_start(extension, MARQUEE_INTERVAL_MS, 1, redraw_marquees, NULL);
-    return pixels < (uint32_t)overflow ? (int)pixels : overflow;
-}
-
-static const char *scroll_right(uint32_t view, const char *logical, void *graphics,
-                                char *display, int width, int overflow)
-{
-    int pixels = marquee_offset(view, logical, overflow);
-    int at_end = pixels == overflow;
-    size_t length = strlen(display);
-    while (length && pixels > 0) {
-        size_t previous = metadata_last_cluster(display, length);
-        int advance = GraphicsContext_MeasureUtf8(graphics, display + previous);
-        if (!at_end && pixels < advance)
-            break;
-        if (!at_end)
-            pixels -= advance;
-        length = previous;
-        display[length] = '\0';
-        if (at_end && GraphicsContext_MeasureUtf8(graphics, display) <= width)
-            break;
-    }
-    return fit_right(graphics, display, width);
-}
+static struct marquee_draw *rtl_marquee;
 
 static uint32_t draw_marquee(uint32_t view, uint32_t text, uint32_t style, const void *next)
 {
-    const char *logical = (const char *)(uintptr_t)text;
-    char visual[FIELD_BYTES + 3];
-    if (!logical || !metadata_starts_rtl(logical, FIELD_BYTES) ||
-        hebrew_visual_order(logical, visual + 3, FIELD_BYTES) == logical)
-        return rv_hook_next(next, view, text, style, 0, 0, 0);
+    uint8_t *native = (void *)(uintptr_t)view;
+    const char *logical = (const void *)(uintptr_t)text;
+    struct marquee_draw draw = {.graphics = view + TextView_context};
+    struct marquee_draw *previous = rtl_marquee;
+    rtl_marquee = NULL;
 
-    uint8_t *native = (uint8_t *)(uintptr_t)view;
-    void *graphics = native + TextView_context;
-    int32_t rect[4];
-    View_GetLocalContentRect(native, rect);
-    int width = rect[3] - rect[1];
     struct label_font saved = {0};
-    int overflow = measure_label(native, graphics, visual + 3, width, &saved) - width;
-    if (width <= 0 || (overflow <= 0 && !saved.changed))
-        return rv_hook_next(next, view, text, style, 0, 0, 0);
-
-    const char *visible = overflow > 0
-        ? scroll_right(view, logical, graphics, visual + 3, width, overflow) : visual + 3;
-    uint8_t alignment = native[TEXT_HORIZONTAL_ALIGNMENT];
-    uint32_t saved_view = drawing_marquee_view;
-    drawing_marquee_view = view;
-    if (overflow > 0)
-        native[TEXT_HORIZONTAL_ALIGNMENT] = TEXT_ALIGN_RIGHT;
-    TextView_DrawString(native, visible, (void *)(uintptr_t)style);
-    native[TEXT_HORIZONTAL_ALIGNMENT] = alignment;
-    drawing_marquee_view = saved_view;
-    restore_label_font(graphics, &saved);
-    return 0;
+    const uint32_t *regular_style = RV_FIELD(native, TEXT_STYLE, const uint32_t *);
+    uint32_t compact_style[4];
+    if (hebrew_metadata_length(logical, FIELD_BYTES)) {
+        View_GetLocalContentRect(native, draw.bounds);
+        if (metadata_starts_rtl(logical, FIELD_BYTES))
+            rtl_marquee = &draw;
+        if (regular_style && RV_FIELD(native, View_id, uint32_t) == RES_CoverFlow_AlbumArtist_Text) {
+            int width = draw.bounds[3] - draw.bounds[1];
+            int measured = measure_label(native, (void *)(uintptr_t)draw.graphics, logical, width,
+                                         &saved);
+            if (saved.changed) {
+                /* The offscreen glyph cache obtains its font size from the
+                 * view's style while the main context supplies its metrics. */
+                memcpy(compact_style, regular_style, sizeof(compact_style));
+                compact_style[1] = REGULAR_SMALL_FONT_SIZE;
+                compact_style[3] &= ~0xffu;
+                RV_FIELD(native, TEXT_STYLE, const uint32_t *) = compact_style;
+                /* The carousel can build a full-size cache before its first
+                 * draw. Let the native width-change path rebuild it once. */
+                int cached = RV_FIELD(native, MARQUEE_MEASURED_WIDTH, int32_t)
+                    - RV_FIELD(native, MARQUEE_LEADING_INSET, int32_t);
+                if (cached != measured)
+                    RV_FIELD(native, MARQUEE_LAYOUT_WIDTH, int32_t) = -1;
+            }
+        }
+    }
+    uint32_t result = rv_hook_next(next, view, text, style, 0, 0, 0);
+    rtl_marquee = previous;
+    if (saved.changed) {
+        RV_FIELD(native, TEXT_STYLE, const uint32_t *) = regular_style;
+        restore_label_font((void *)(uintptr_t)draw.graphics, &saved);
+    }
+    if (draw.draw_ellipsis)
+        TextView_DrawString(native, logical, (void *)(uintptr_t)style);
+    return result;
 }
 
-static uint32_t set_marquee_text(uint32_t string, uint32_t text, const void *next)
+/* Reflect the native source window and placement independently. The glyph
+ * pixels are already in visual order. The stock controller still owns the
+ * offset, gap, delays, redraws, wrap and reset. */
+static uint32_t blit_marquee(uint32_t graphics, uint32_t cache, uint32_t source,
+                             uint32_t destination, const void *next)
 {
-    char visual[FIELD_BYTES];
-    const char *display = hebrew_visual_order((const char *)(uintptr_t)text,
-                                              visual, sizeof(visual));
-    return rv_hook_next(next, string, (uintptr_t)display, 0, 0, 0, 0);
+    if (!rtl_marquee || rtl_marquee->graphics != graphics)
+        return rv_hook_next(next, graphics, cache, source, destination, 255, 0);
+
+    const int32_t *bounds = (const void *)(uintptr_t)(cache + MARQUEE_CACHE_BOUNDS);
+    const int32_t *src = (const void *)(uintptr_t)source;
+    const int32_t *dst = (const void *)(uintptr_t)destination;
+    if (src[1] == bounds[1] + rtl_marquee->bounds[1] &&
+        dst[1] == rtl_marquee->bounds[1] && dst[3] == rtl_marquee->bounds[3]) {
+        rtl_marquee->draw_ellipsis = 1;
+        return 0;
+    }
+    int32_t cache_axis = bounds[1] + bounds[3];
+    int32_t view_axis = rtl_marquee->bounds[1] + rtl_marquee->bounds[3];
+    /* The wrap blit supplies the full cache as its source and relies on
+     * destination clipping. Select the visible slice before reflecting it. */
+    int32_t source_right = src[1] + dst[3] - dst[1];
+    if (source_right > src[3])
+        source_right = src[3];
+    int32_t from[4] = {src[0], cache_axis - source_right, src[2], cache_axis - src[1]};
+    int32_t to[4] = {dst[0], view_axis - dst[3], dst[2], view_axis - dst[1]};
+
+    /* Preserve the blank native gap outside the cached glyph bitmap. */
+    if (from[1] < bounds[1]) {
+        to[1] += bounds[1] - from[1];
+        from[1] = bounds[1];
+    }
+    if (from[3] > bounds[3]) {
+        to[3] -= from[3] - bounds[3];
+        from[3] = bounds[3];
+    }
+    if (from[1] >= from[3])
+        return 0;
+    return rv_hook_next(next, graphics, cache, (uintptr_t)from, (uintptr_t)to, 255, 0);
 }
 
 void *ImportGlyphFields_Get(void);
@@ -385,12 +362,14 @@ static uint32_t preload_hebrew(uint32_t preloader, uint32_t screen, const void *
 
 static const struct rv_hook hooks[] = {
     RV_HOOK_FILTER(RV_SITE_TextView_DrawString_entry, draw_hebrew_text),
-    RV_HOOK_FILTER(RV_RAW_SITE(0), set_marquee_text),
+    RV_HOOK_FILTER(RV_RAW_SITE(0), prepare_marquee_line),
     RV_HOOK_FILTER(RV_RAW_SITE(1), preload_hebrew),
     RV_HOOK_FILTER(RV_RAW_SITE(2), draw_marquee),
     RV_HOOK_FILTER(RV_RAW_SITE(3), native_glyph_index),
     RV_HOOK_FILTER(RV_RAW_SITE(4), native_glyph_metrics),
     RV_HOOK_POINTER(RV_RAW_SITE(5), native_glyph_render),
+    RV_HOOK_FILTER(RV_RAW_SITE(6), blit_marquee),
+    RV_HOOK_FILTER(RV_RAW_SITE(7), blit_marquee),
 };
 
 static const struct rv_screen screens[] = {

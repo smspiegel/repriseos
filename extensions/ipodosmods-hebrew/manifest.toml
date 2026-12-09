@@ -1,7 +1,7 @@
 id = "ipodosmods-hebrew"
 name = "Hebrew Metadata"
 description = "Displays Hebrew and mixed-direction music metadata."
-version = "0.4.3"
+version = "0.4.5"
 author = "iPodOSMods"
 license = "GPL-3.0-only"
 repository = "https://github.com/smspiegel/repriseos"
@@ -12,13 +12,13 @@ category = "media"
 name = "main"
 trigger = "always"
 
-# Copy of the display string that the marquee uses to build its scrolling layout.
+# The marquee measures this separate display line after saving the logical text.
 [[site]]
-name = "marquee_copy_display_text"
-address = 0x081a8a24
+name = "marquee_prepare_display_line"
+address = 0x081a8ac8
 kind = "call"
-expected = 0xeb031110
-argc = 2
+expected = 0xeb03cbfc
+argc = 1
 
 # Prime the music metadata fields before the firmware builds screen glyph caches.
 [[site]]
@@ -56,3 +56,18 @@ name = "scalable_glyph_render"
 address = 0x0898bb28
 kind = "word"
 expected = 0x082913cc
+
+# The stock marquee passes a constant opacity of 255 and mode 0 at both blits.
+[[site]]
+name = "marquee_blit_visible_text"
+address = 0x081a8f38
+kind = "call"
+expected = 0xeb02c18a
+argc = 4
+
+[[site]]
+name = "marquee_blit_wrapped_text"
+address = 0x081a8f98
+kind = "call"
+expected = 0xeb02c172
+argc = 4

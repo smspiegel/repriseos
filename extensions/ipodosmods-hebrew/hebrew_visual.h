@@ -5,6 +5,9 @@
 
 #include <stddef.h>
 
+/* Length of a complete metadata string containing Hebrew letters, else zero. */
+size_t hebrew_metadata_length(const char *text, size_t capacity);
+
 /* Returns text unchanged by returning its original pointer when a visual
  * copy is unnecessary or does not fit. The output buffer is caller-owned. */
 const char *hebrew_visual_order(const char *text, char *output, size_t capacity);
