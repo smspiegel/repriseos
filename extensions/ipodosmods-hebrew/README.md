@@ -1,7 +1,7 @@
 # iPodOSMods Hebrew Metadata
 
-This RVX extension targets RepriseOS v0.5.1, RVX API 2.4, and the Apple 2.0.5
-runtime used by RepriseOS. A Classic can retain its original Apple 2.0.4 system.
+This build targets RepriseOS v0.5.2 and its Apple 2.0.5 runtime. It uses RVX
+manifest format 5. The v0.4.0 build uses format 4 for RepriseOS v0.5.1.
 
 Choose **Hebrew Metadata** in the song or Now Playing context menu. The extension
 copies the title, artist and album into its own display and uses a bundled
@@ -25,7 +25,7 @@ the direction.
 ## Install
 
 The build produces `build/ipodosmods-hebrew.rvx`. Copy this file to
-`/Reprise/Extensions/` on an iPod running RepriseOS v0.5.1, eject, and restart
+`/Reprise/Extensions/` on an iPod running RepriseOS v0.5.2, eject, and restart
 into RepriseOS. The firmware loads the extension at boot.
 
 Hold **Select** on a song or in Now Playing and choose **Hebrew Metadata**.
@@ -34,7 +34,7 @@ It works with the original firmware fonts on the verified QEMU setup.
 
 ## Build
 
-Use the [RepriseOS v0.5.1 SDK](https://github.com/RepriseOS/repriseos/releases/tag/v0.5.1),
+Use the [RepriseOS v0.5.2 SDK](https://github.com/RepriseOS/repriseos/releases/tag/v0.5.2),
 GNU Make, Python 3.11 or later, and an ARM bare-metal GCC toolchain.
 
 ```sh
@@ -55,7 +55,7 @@ base characters and use approximate placement in the bundled glyph renderer.
 
 ## Verify in QEMU
 
-Use a RepriseOS v0.5.1 guest with the original Apple 2.0.5 system fonts and
+Use a RepriseOS v0.5.2 guest with the original Apple 2.0.5 system fonts and
 a disk with Hebrew and mixed-script tracks. Copy the RVX to
 `/Reprise/Extensions/` on the test image's data volume. Open Songs, play a
 track, and open an album in Cover Flow. Test both fitting and overflowing
@@ -65,7 +65,7 @@ image for earlier extension versions.
 
 ## Verification
 
-The package was built for RVX 2.4 and inspected with the release SDK. Host
+The package was built with the RVX 2.6 SDK and requires API 2.5 or newer. Host
 checks cover Hebrew visual order, mixed text and numbers, Japanese and English,
 combining marks, and clipping during long-title scrolling. The QEMU runtime
 check requires the matching RepriseOS 2.0.5 OSOS image.

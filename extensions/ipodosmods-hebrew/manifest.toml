@@ -1,10 +1,11 @@
 id = "ipodosmods-hebrew"
 name = "Hebrew Metadata"
 description = "Displays Hebrew and mixed-direction music metadata."
-version = "0.4.0"
+version = "0.4.1"
 author = "iPodOSMods"
 license = "GPL-3.0-only"
-api = "2.4"
+repository = "https://github.com/smspiegel/repriseos"
+api = "2.5"
 category = "media"
 
 [[module]]
