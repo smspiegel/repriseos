@@ -4,17 +4,20 @@
 #include <SheenBidi/SheenBidi.h>
 
 #include "hebrew_glyphs.inc"
+#include "hebrew_bold_glyphs.inc"
 
-const struct glyph *hebrew_glyph_lookup(uint32_t codepoint)
+const struct glyph *hebrew_glyph_lookup(uint32_t codepoint, int bold)
 {
     if (codepoint < HEBREW_FIRST || codepoint > HEBREW_LAST)
         return NULL;
-    unsigned low = 0, high = sizeof(glyphs) / sizeof(glyphs[0]);
+    const struct glyph *face = bold ? bold_glyphs : glyphs;
+    unsigned low = 0;
+    unsigned high = (bold ? sizeof(bold_glyphs) : sizeof(glyphs)) / sizeof(*face);
     while (low < high) {
         unsigned mid = low + (high - low) / 2;
-        if (codepoint == glyphs[mid].codepoint)
-            return &glyphs[mid];
-        if (codepoint < glyphs[mid].codepoint)
+        if (codepoint == face[mid].codepoint)
+            return &face[mid];
+        if (codepoint < face[mid].codepoint)
             high = mid;
         else
             low = mid + 1;
@@ -22,9 +25,9 @@ const struct glyph *hebrew_glyph_lookup(uint32_t codepoint)
     return NULL;
 }
 
-const uint8_t *hebrew_glyph_pixels(const struct glyph *glyph)
+const uint8_t *hebrew_glyph_pixels(const struct glyph *glyph, int bold)
 {
-    return glyph_pixels + glyph->pixels;
+    return (bold ? bold_glyph_pixels : glyph_pixels) + glyph->pixels;
 }
 
 static void paint_glyph(const struct glyph *glyph, int pen, int baseline,
@@ -33,7 +36,7 @@ static void paint_glyph(const struct glyph *glyph, int pen, int baseline,
     int x = pen + glyph->left;
     int y = baseline + glyph->top;
     for (unsigned row = 0; row < glyph->height; ++row) {
-        const uint8_t *pixels = hebrew_glyph_pixels(glyph) + row * glyph->width;
+        const uint8_t *pixels = hebrew_glyph_pixels(glyph, 0) + row * glyph->width;
         for (unsigned begin = 0; begin < glyph->width;) {
             unsigned end = begin + 1;
             while (end < glyph->width && pixels[end] == pixels[begin])
@@ -63,7 +66,7 @@ static int line(const SBCodepointSequence *sequence, int x, int y,
         SBCodepoint cp = SBCodepointSequenceGetCodepointAt(sequence, &index);
         if (index <= first || index > first + 4 || cp == '\n' || cp == '\r')
             break;
-        const struct glyph *glyph = hebrew_glyph_lookup(cp);
+        const struct glyph *glyph = hebrew_glyph_lookup(cp, 0);
         if (glyph) {
             int origin = pen;
             if (!glyph->advance)

@@ -15,9 +15,9 @@ firmware uses the bundled Hebrew glyphs when its own scalable font is
 missing one. The media library and its sort keys stay in logical order.
 
 Each native view keeps its stock font size. The fallback scales both axes
-with the native face and adjusts the vertical placement of outlying marks
-to fit its ascent and descent. The original glyph size is retained during
-scrolling.
+with the native face and follows its regular or bold weight. Outlying marks
+fit within the face's ascent and descent. Scrolling uses the same glyphs as
+the static labels.
 
 Each title, artist, and album field keeps its normal alignment when it fits.
 For an overflowing line whose first strong character is right-to-left, the
@@ -47,11 +47,13 @@ make all SDK=/path/to/rvx-sdk CROSS_COMPILE=/path/to/arm-elf-eabi-
 make check SDK=/path/to/rvx-sdk
 ```
 
-The archive includes a generated glyph atlas. Rebuild it when changing the
-donor font with Pillow and fontTools installed.
+The archive includes regular and bold glyph atlases. Rebuild them with
+Pillow and fontTools when changing the donor font. The bold atlas uses
+Noto Sans Hebrew Bold v3.001.
 
 ```sh
 python3 scripts/make_glyphs.py /path/to/NotoSansHebrew-Regular.ttf hebrew_glyphs.inc
+python3 scripts/make_glyphs.py --weight 700 /path/to/NotoSansHebrew-Bold.ttf hebrew_bold_glyphs.inc
 ```
 
 SheenBidi v2.9.0 is bundled at commit `83f77108a2873600283f6da4b326a2dca7a3a7a6`.
@@ -73,5 +75,5 @@ image for earlier extension versions.
 The package was built with the RVX 2.6 SDK and requires API 2.5 or newer. Host
 checks cover Hebrew visual order, mixed text and numbers, Japanese and English,
 combining marks, clipping during long-title scrolling, and the native line
-bounds for all 87 bundled glyphs at five sizes. The QEMU runtime check
+bounds for all 87 bundled glyphs in both weights at five sizes. The QEMU runtime check
 requires the matching RepriseOS 2.0.5 OSOS image.

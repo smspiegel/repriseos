@@ -4,9 +4,10 @@
 #include "native_glyphs.h"
 
 /* Apple 2.0.5 uses 16-bit indices. All four stock scalable faces end below
- * 0x4300, leaving this block available for the extension's Hebrew atlas. */
+ * 0x4300, leaving separate index ranges for the Hebrew regular and bold atlases. */
 enum {
     ATLAS_INDEX = 0x6000,
+    ATLAS_BOLD_INDEX = 0x6100,
     ATLAS_PPEM = 18,
     MAX_PPEM = 64,
     FONT_ASCENT = 0x52,
@@ -14,6 +15,8 @@ enum {
     SCALABLE_FONT_SLOT = 0x64,
     SCALABLE_FONT_SIZE = 0x68,
     FREETYPE_SIZE_PPEM = 0x0c,
+    FREETYPE_FACE_STYLE_FLAGS = 0x0c,
+    FREETYPE_STYLE_FLAG_BOLD = 2,
 };
 
 struct native_metrics {
@@ -24,11 +27,27 @@ struct native_metrics {
 extern int ScalableFont_RenderGlyph(void *font, uint32_t flags, uint32_t index,
                                     uint8_t *destination, unsigned stride);
 
-static const struct glyph *atlas_glyph(uint32_t index)
+static const struct glyph *atlas_glyph(uint32_t index, int bold)
 {
-    if (index < ATLAS_INDEX || index > ATLAS_INDEX + HEBREW_LAST - HEBREW_FIRST)
+    uint32_t offset = index - (bold ? ATLAS_BOLD_INDEX : ATLAS_INDEX);
+    if (offset > HEBREW_LAST - HEBREW_FIRST)
         return NULL;
-    return hebrew_glyph_lookup(index - ATLAS_INDEX + HEBREW_FIRST);
+    return hebrew_glyph_lookup(offset + HEBREW_FIRST, bold);
+}
+
+static const uint8_t *font_size(const void *font)
+{
+    return *(const uint8_t *const *)((const uint8_t *)font + SCALABLE_FONT_SIZE);
+}
+
+/* The first word of FT_Size is its FT_Face. The native face carries the
+ * weight even when a bold and a regular text view share the same ppem. */
+static int face_is_bold(const void *font)
+{
+    const uint8_t *size = font_size(font);
+    const uint8_t *face = size ? *(const uint8_t *const *)size : NULL;
+    return face && (*(const uint32_t *)(face + FREETYPE_FACE_STYLE_FLAGS) &
+                    FREETYPE_STYLE_FLAG_BOLD);
 }
 
 static int scaled(int value, unsigned ppem)
@@ -50,7 +69,7 @@ static int calculate_metrics(const void *font, const struct glyph *glyph,
     const uint8_t *bytes = font;
     if (*(const uint32_t *)(bytes + SCALABLE_FONT_SLOT) == UINT32_MAX)
         return 0;
-    const uint8_t *size = *(const uint8_t *const *)(bytes + SCALABLE_FONT_SIZE);
+    const uint8_t *size = font_size(font);
     if (!size)
         return 0;
     const uint16_t *ppem = (const uint16_t *)(size + FREETYPE_SIZE_PPEM);
@@ -81,17 +100,26 @@ static int calculate_metrics(const void *font, const struct glyph *glyph,
     return 1;
 }
 
+static uint32_t fallback_index(const void *font, uint32_t codepoint)
+{
+    if (!hebrew_glyph_lookup(codepoint, 0))
+        return 0;
+    uint32_t offset = codepoint - HEBREW_FIRST;
+    if (face_is_bold(font) && hebrew_glyph_lookup(codepoint, 1))
+        return ATLAS_BOLD_INDEX + offset;
+    return ATLAS_INDEX + offset;
+}
+
 uint32_t native_glyph_index(uint32_t font, uint32_t codepoint, const void *next)
 {
     uint32_t original = rv_hook_next(next, font, codepoint, 0, 0, 0, 0);
-    return original || !hebrew_glyph_lookup(codepoint) ? original
-        : ATLAS_INDEX + codepoint - HEBREW_FIRST;
+    return original ? original : fallback_index((const void *)(uintptr_t)font, codepoint);
 }
 
 uint32_t native_glyph_metrics(uint32_t font, uint32_t index, uint32_t output,
                               const void *next)
 {
-    const struct glyph *glyph = atlas_glyph(index);
+    const struct glyph *glyph = atlas_glyph(index, index >= ATLAS_BOLD_INDEX);
     if (!glyph)
         return rv_hook_next(next, font, index, output, 0, 0, 0);
     return calculate_metrics((const void *)(uintptr_t)font, glyph,
@@ -134,7 +162,8 @@ static void render_scaled(const struct glyph *glyph, const uint8_t *source,
 RV_ARM int native_glyph_render(void *font, uint32_t flags, uint32_t index,
                                uint8_t *destination, unsigned stride)
 {
-    const struct glyph *glyph = atlas_glyph(index);
+    int bold = index >= ATLAS_BOLD_INDEX;
+    const struct glyph *glyph = atlas_glyph(index, bold);
     if (!glyph)
         return ScalableFont_RenderGlyph(font, flags, index, destination, stride);
 
@@ -143,7 +172,7 @@ RV_ARM int native_glyph_render(void *font, uint32_t flags, uint32_t index,
         return 0;
     if (!metrics.width || !metrics.height)
         return 1;
-    const uint8_t *source = hebrew_glyph_pixels(glyph);
+    const uint8_t *source = hebrew_glyph_pixels(glyph, bold);
     render_scaled(glyph, source, metrics.width, metrics.height, destination, stride);
     return 1;
 }

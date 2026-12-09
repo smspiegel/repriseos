@@ -14,8 +14,8 @@ struct glyph {
     uint16_t pixels;
 };
 
-const struct glyph *hebrew_glyph_lookup(uint32_t codepoint);
-const uint8_t *hebrew_glyph_pixels(const struct glyph *glyph);
+const struct glyph *hebrew_glyph_lookup(uint32_t codepoint, int bold);
+const uint8_t *hebrew_glyph_pixels(const struct glyph *glyph, int bold);
 
 /* The offset counts pixels from the reading start and applies only to overflow. */
 int metadata_draw_line(const char *visual, int rtl, int x, int y, int width, int offset,

@@ -270,7 +270,7 @@ static uint32_t preload_hebrew(uint32_t preloader, uint32_t screen, const void *
         uint16_t codepoints[HEBREW_LAST - HEBREW_FIRST + 1];
         unsigned count = 0;
         for (unsigned codepoint = HEBREW_FIRST; codepoint <= HEBREW_LAST; ++codepoint)
-            if (hebrew_glyph_lookup(codepoint))
+            if (hebrew_glyph_lookup(codepoint, 0))
                 codepoints[count++] = codepoint;
         for (unsigned i = 0; i < RV_COUNT(music_fields); ++i)
             ImportGlyphFields_AddUtf16(fields, music_fields[i], codepoints, count);
